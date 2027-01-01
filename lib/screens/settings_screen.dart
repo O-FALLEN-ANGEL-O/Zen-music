@@ -990,6 +990,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         switch (AppearancePrefs.defaultTab.value) {
           1 => 'Search',
           2 => 'Library',
+          4 => 'Discover',
           _ => 'Home',
         },
             () => _showPickerSheet(
@@ -999,6 +1000,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             (value: '0', label: 'Home', icon: Icons.home_rounded),
             (value: '1', label: 'Search', icon: Icons.search_rounded),
             (value: '2', label: 'Library', icon: Icons.library_music_rounded),
+            (value: '4', label: 'Discover', icon: Icons.style_rounded),
           ],
           onSelect: (v) async {
             await AppearancePrefs.setDefaultTab(int.tryParse(v) ?? 0);

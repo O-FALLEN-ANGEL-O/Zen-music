@@ -25,6 +25,7 @@ import '../widgets/wave_spinner.dart';
 import '../widgets/welcome_dialog.dart';
 import '../widgets/youtube_thumbnail.dart';
 import 'equalizer_screen.dart';
+import 'discover_screen.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
 import 'import_spotify_screen.dart';
@@ -58,7 +59,7 @@ class _HomeScreenState extends State<HomeScreen> {
     AppearancePrefs.load().then((_) {
       if (!mounted) return;
       final tab = AppearancePrefs.defaultTab.value;
-      setState(() => _currentTab = tab < 0 ? 0 : (tab > 3 ? 3 : tab));
+      setState(() => _currentTab = tab < 0 ? 0 : (tab > 4 ? 4 : tab));
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -68,6 +69,10 @@ class _HomeScreenState extends State<HomeScreen> {
       await UpdateService.instance.checkOnLaunch(context);
     });
   }
+
+  /// Bar position → tab index. Discover (tab 4) sits in the middle so
+  /// the existing tab numbers (and saved "default tab") stay the same.
+  static const _navOrder = [0, 1, 4, 2, 3];
 
   void _selectTab(int i) {
     if (i == _currentTab) return;
@@ -107,6 +112,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SearchScreen(),
                 const LibraryTab(),
                 const YoutubeTab(),
+                // Tab 4, shown in the middle of the bar.
+                DiscoverScreen(active: _currentTab == 4),
               ],
             ),
           ),
@@ -127,11 +134,12 @@ class _HomeScreenState extends State<HomeScreen> {
                             tabs: const [
                               LwNavItemSpec(label: 'Home', icon: Icons.home_outlined),
                               LwNavItemSpec(label: 'Search', icon: Icons.search_rounded),
+                              LwNavItemSpec(label: 'Discover', icon: Icons.style_rounded),
                               LwNavItemSpec(label: 'Library', icon: Icons.library_music_outlined),
                               LwNavItemSpec(label: 'Videos', icon: Icons.play_circle_outline_rounded),
                             ],
-                            selectedIndex: _currentTab,
-                            onSelect: _selectTab,
+                            selectedIndex: _navOrder.indexOf(_currentTab),
+                            onSelect: (i) => _selectTab(_navOrder[i]),
                           )
                         : SpotifyNavBar(
                             items: const [
@@ -144,6 +152,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                   icon: Icons.search_rounded,
                                   selectedIcon: Icons.manage_search_rounded),
                               SpotifyNavItem(
+                                  label: 'Discover',
+                                  icon: Icons.style_outlined,
+                                  selectedIcon: Icons.style_rounded),
+                              SpotifyNavItem(
                                   label: 'Your Library',
                                   icon: Icons.library_music_outlined,
                                   selectedIcon: Icons.library_music_rounded),
@@ -152,8 +164,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   icon: Icons.play_circle_outline_rounded,
                                   selectedIcon: Icons.play_circle_rounded),
                             ],
-                            selectedIndex: _currentTab,
-                            onSelect: _selectTab,
+                            selectedIndex: _navOrder.indexOf(_currentTab),
+                            onSelect: (i) => _selectTab(_navOrder[i]),
                           ),
                   ),
                 ],
