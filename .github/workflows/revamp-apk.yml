@@ -7,6 +7,9 @@ on:
     branches: ['revamp/**']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -60,3 +63,11 @@ jobs:
         with:
           name: zenmusic-revamp-apks
           path: out/*.apk
+      - name: Publish direct download (release "revamp-latest")
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          gh release delete revamp-latest --yes --cleanup-tag || true
+          gh release create revamp-latest out/*.apk --prerelease \
+            --target "${{ github.sha }}" \
+            --title "ZenMusic revamp (latest build)" \
+            --notes "Latest build of the revamp branch. Install zenmusic-revamp-arm64-v8a.apk on most phones; universal works everywhere."
