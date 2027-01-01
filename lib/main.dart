@@ -16,8 +16,10 @@ import 'services/youtube_service.dart';
 import 'services/car_mode_service.dart';
 import 'services/lock_screen_service.dart';
 import 'services/downloads_service.dart';
+import 'services/jiosaavn_service.dart';
 import 'screens/car_mode_screen.dart';
 import 'theme/spotify_theme.dart';
+import 'widgets/playback_failure_listener.dart';
 import 'ui/lw/lw_nav_dock.dart';
 import 'ui/lw/lw_shell.dart';
 import 'ui/lw/lw_theme.dart';
@@ -69,6 +71,9 @@ Future<void> _runApp() async {
   // Restore the user's theme before the first frame so there's no
   // flash of the default palette.
   await ZenThemeController.load();
+
+  // JioSaavn server list (user's own server first, if set).
+  await JiosaavnService.loadSettings();
 
   // yt_downloader needs no initialization — video mode is always
   // available.
@@ -171,8 +176,10 @@ class _ZenMusicAppState extends State<ZenMusicApp> with WidgetsBindingObserver {
             theme: kUseLwTheme ? LwThemes.dark() : SpotifyTheme.dark(),
             themeAnimationDuration: const Duration(milliseconds: 450),
             home: kUseLwShell ? const _LwShellHome() : const HomeScreen(),
-            builder: (context, child) =>
-                CarModeLauncher(child: child ?? const SizedBox.shrink()),
+            scaffoldMessengerKey: appMessengerKey,
+            builder: (context, child) => PlaybackFailureListener(
+              child: CarModeLauncher(child: child ?? const SizedBox.shrink()),
+            ),
           ),
         ),
       ),

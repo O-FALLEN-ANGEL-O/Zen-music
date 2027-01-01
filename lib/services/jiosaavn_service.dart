@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/song.dart';
 import '../models/collection.dart';
 
@@ -17,8 +18,89 @@ class SaavnArtist {
 }
 
 class JiosaavnService {
+  /// Primary host; requests are built against it and re-pointed at the
+  /// other [servers] if it fails.
   static const _baseUrl = 'https://jiosaavn-api.vorlon-revora.workers.dev';
+
+  /// JioSaavn API servers tried in order. A user's own deployment
+  /// (Settings → JioSaavn server) goes first. The public shared server
+  /// is often overloaded, which is why songs used to get skipped.
+  static const defaultServers = [
+    _baseUrl,
+    'https://saavn.dev',
+  ];
+
+  /// Optional self-hosted server (e.g. a Cloudflare Workers deploy of
+  /// github.com/sumitkolhe/jiosaavn-api). Loaded at startup.
+  static String customServer = '';
+
+  /// Index into [servers] of the last one that answered — tried first.
+  static int _good = 0;
+
+  static List<String> get servers => [
+        if (customServer.isNotEmpty) customServer,
+        ...defaultServers,
+      ];
+
+  static Future<void> loadSettings() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      customServer = _clean(p.getString('saavn_server') ?? '');
+    } catch (_) {}
+  }
+
+  static Future<void> setCustomServer(String url) async {
+    customServer = _clean(url);
+    _good = 0;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('saavn_server', customServer);
+  }
+
+  static String _clean(String url) {
+    var u = url.trim();
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    if (u.endsWith('/api')) u = u.substring(0, u.length - 4);
+    if (u.isNotEmpty && !u.startsWith('http')) u = 'https://$u';
+    return u;
+  }
+
   final _client = http.Client();
+
+  /// GET with server failover: tries the last good server first, then
+  /// the others. A non-200 or a network error moves to the next one.
+  Future<http.Response> _failoverGet(Uri uri, {int seconds = 12}) async {
+    final list = servers;
+    final order = [
+      for (var i = 0; i < list.length; i++) (_good + i) % list.length,
+    ];
+    http.Response? last;
+    Object? lastError;
+    for (final i in order) {
+      final base = Uri.parse(list[i]);
+      final target = uri.replace(
+        scheme: base.scheme,
+        host: base.host,
+        port: base.hasPort ? base.port : null,
+        path: '${base.path}${uri.path}',
+      );
+      try {
+        final r = await _client
+            .get(target)
+            .timeout(Duration(seconds: i == order.first ? seconds : 8));
+        if (r.statusCode == 200 && !r.body.contains('"success":false')) {
+          _good = i;
+          return r;
+        }
+        last = r;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (last != null) return last;
+    throw Exception('All JioSaavn servers failed: $lastError');
+  }
 
   // ═════════════════════════════════════════════
   // SONG SEARCH
@@ -34,9 +116,7 @@ class JiosaavnService {
         },
       );
 
-      final response = await _client
-          .get(uri)
-          .timeout(const Duration(seconds: 12));
+      final response = await _failoverGet(uri, seconds: 12);
 
       if (response.statusCode != 200) return [];
 
@@ -59,9 +139,7 @@ class JiosaavnService {
   Future<String?> fetchStreamUrl(String songId) async {
     try {
       final uri = Uri.parse('$_baseUrl/api/songs/$songId');
-      final response = await _client
-          .get(uri)
-          .timeout(const Duration(seconds: 12));
+      final response = await _failoverGet(uri, seconds: 12);
       if (response.statusCode != 200) return null;
 
       final data = jsonDecode(response.body);
@@ -98,7 +176,7 @@ class JiosaavnService {
         },
       );
       final response =
-      await _client.get(uri).timeout(const Duration(seconds: 12));
+      await _failoverGet(uri, seconds: 12);
       if (response.statusCode != 200) return [];
 
       final data = jsonDecode(response.body);
@@ -121,7 +199,7 @@ class JiosaavnService {
       final uri =
       Uri.parse('$_baseUrl/api/playlists?id=$id&limit=100');
       final response =
-      await _client.get(uri).timeout(const Duration(seconds: 15));
+      await _failoverGet(uri, seconds: 15);
       if (response.statusCode != 200) {
         print('JiosaavnService.getPlaylist: status ${response.statusCode}');
         return null;
@@ -163,7 +241,7 @@ class JiosaavnService {
         },
       );
       final response =
-      await _client.get(uri).timeout(const Duration(seconds: 12));
+      await _failoverGet(uri, seconds: 12);
       if (response.statusCode != 200) return [];
 
       final data = jsonDecode(response.body);
@@ -185,7 +263,7 @@ class JiosaavnService {
     try {
       final uri = Uri.parse('$_baseUrl/api/albums?id=$id&limit=100');
       final response =
-      await _client.get(uri).timeout(const Duration(seconds: 15));
+      await _failoverGet(uri, seconds: 15);
       if (response.statusCode != 200) {
         print('JiosaavnService.getAlbum: status ${response.statusCode}');
         return null;
@@ -222,7 +300,7 @@ class JiosaavnService {
       final uri = Uri.parse('$_baseUrl$path')
           .replace(queryParameters: q.isEmpty ? null : q);
       final response =
-          await _client.get(uri).timeout(const Duration(seconds: 12));
+          await _failoverGet(uri, seconds: 12);
       if (response.statusCode != 200) return null;
       final data = jsonDecode(response.body);
       return data is Map<String, dynamic> ? data : null;

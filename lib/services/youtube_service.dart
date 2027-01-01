@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_explode;
 import '../models/song.dart';
+import 'yt_music_service.dart';
+import 'song_source_resolver.dart';
+import 'innertubex_bridge.dart';
 import 'jiosaavn_service.dart';
 import 'qobuz_service.dart';
 import '../utilities/format_utils.dart';
@@ -25,6 +28,56 @@ class VideoStreamResult {
 
 class YoutubeService {
   static bool videoEnabled = true;
+
+  /// songId → how many times its stream failed to play. Each failure
+  /// makes the next resolve try a different route.
+  static final Map<String, int> failedStreams = {};
+  static final Map<String, String> _lastNativeClient = {};
+  static final Map<String, Set<String>> _nativeFailedClients = {};
+
+  /// Called by the player when a resolved stream would not play.
+  static void markStreamFailed(String songId) {
+    failedStreams[songId] = (failedStreams[songId] ?? 0) + 1;
+    final c = _lastNativeClient[songId];
+    if (c != null) {
+      (_nativeFailedClients[songId] ??= <String>{}).add(c);
+    }
+  }
+
+  static void markStreamOk(String songId) {
+    failedStreams.remove(songId);
+    _nativeFailedClients.remove(songId);
+  }
+
+  final Map<String, Song?> _twinCache = {};
+
+  /// The same song on YouTube Music, for when JioSaavn can't play it.
+  Future<Song?> youtubeTwin(Song song) async {
+    if (_twinCache.containsKey(song.id)) return _twinCache[song.id];
+    Song? found;
+    try {
+      final artist = song.artist.split(',').first.trim();
+      final results = await YtMusicService()
+          .searchSongs('${song.title} $artist', limit: 6)
+          .timeout(const Duration(seconds: 10));
+      final yt = results.where((s) => !s.isFromJiosaavn && s.id.length == 11).toList();
+      found = SongSourceResolver.pickBest(yt, song) ?? (yt.isNotEmpty ? yt.first : null);
+    } catch (e) {
+      print('YouTube twin search failed: $e');
+    }
+    if (found != null) {
+      // Keep the nicer square JioSaavn artwork and the original title.
+      found = Song(
+        id: found.id,
+        title: found.title,
+        artist: found.artist,
+        thumbnail: song.thumbnail.isNotEmpty ? song.thumbnail : found.thumbnail,
+        duration: found.duration,
+      );
+    }
+    _twinCache[song.id] = found;
+    return found;
+  }
 
   /// App-lifetime video-stream prefetch cache — survives player
   /// screen close/reopen so the backdrop doesn't re-resolve. The
@@ -502,13 +555,26 @@ class YoutubeService {
 
     // Tier 1: JioSaavn 320kbps AAC.
     if (song.isFromJiosaavn) {
-      if (song.hasHighQuality) {
+      final fails = failedStreams[song.id] ?? 0;
+      // A stored URL is used once; after a failure we fetch a fresh one.
+      if (song.hasHighQuality && fails == 0) {
         return VideoStreamResult(song.jiosaavnStreamUrl!, const {}, 'AAC', 320);
       }
-      final url = await _jiosaavn.fetchStreamUrl(song.jiosaavnId!);
-      if (url != null && url.isNotEmpty) {
-        return VideoStreamResult(url, const {}, 'AAC', 320);
+      if (fails < 2) {
+        final url = await _jiosaavn.fetchStreamUrl(song.jiosaavnId!);
+        if (url != null && url.isNotEmpty) {
+          return VideoStreamResult(url, const {}, 'AAC', 320);
+        }
       }
+      // JioSaavn can't serve it (server down, region, removed): play the
+      // same song from YouTube Music instead of skipping. The old code
+      // fell through with the JioSaavn id, which YouTube never knows.
+      final yt = await youtubeTwin(song);
+      if (yt == null) {
+        throw Exception('JioSaavn failed and no YouTube match for ${song.title}');
+      }
+      print('🔀 JioSaavn failed — playing YouTube Music copy of ${song.title}');
+      return getAudioStreamUrl(yt);
     }
 
     // ═══ LOSSLESS-FIRST (addon/Tidal resolver) ═══
@@ -565,6 +631,27 @@ class YoutubeService {
         // The lossless tier must never break the chain.
       }
     }
+    // Tier 1.8: native InnerTube resolver (the app's own Kotlin
+    // extractor, with rotating clients and session tokens). It was only
+    // used for the video page before; it is the most reliable path
+    // when YouTube blocks the Dart clients.
+    final skip = failedStreams[song.id] ?? 0;
+    try {
+      final native = await InnertubexBridge.extract(
+        song.id,
+        maxKbps: _maxBitrateFor(_audioQuality) ~/ 1000,
+        skipClients: skip > 0 ? _nativeFailedClients[song.id] ?? const {} : const {},
+      ).timeout(const Duration(seconds: 12));
+      if (native != null && native.url.isNotEmpty) {
+        _lastNativeClient[song.id] = native.clientName;
+        print('✅ Audio: native ${native.clientName} ok (${song.id}, ${native.kbps}kbps)');
+        return VideoStreamResult(native.url, native.headers,
+            _typeFromUrl(native.url), native.kbps > 0 ? native.kbps : null);
+      }
+    } catch (e) {
+      print('   ↳ native resolver failed — $e');
+    }
+
     // Tier 2: visionOs audio-only + UA headers, quality-capped.
     final v = await _audioAttempt(
       song.id,

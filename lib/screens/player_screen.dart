@@ -4,6 +4,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/physics.dart';
 import '../services/echomusic_canvas_service.dart';
 import 'package:audio_service/audio_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -855,13 +856,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               child: LayoutBuilder(
                                 builder: (context, box) {
                                   final size = box.maxWidth;
-                                  return Image.network(
-                                    song.thumbnail,
+                                  return CachedNetworkImage(
+                                    imageUrl: song.thumbnail,
                                     width: size,
                                     height: size,
                                     fit: BoxFit.cover,
                                     alignment: Alignment.center,
-                                    errorBuilder: (_, __, ___) => Container(
+                                    fadeInDuration:
+                                        const Duration(milliseconds: 220),
+                                    placeholder: (_, __) => Container(
+                                        color: SpotifyColors.surfaceLight),
+                                    errorWidget: (_, __, ___) => Container(
                                       color: SpotifyColors.surfaceLight,
                                       child: Icon(
                                           Icons.music_note_rounded,
@@ -1154,6 +1159,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  String _sourceName(Song song) {
+    if (DownloadsService().isDownloaded(song.id)) return 'Downloads';
+    if (song.isFromJiosaavn) return 'JioSaavn';
+    final free = FreeSources.instance.sourceOf(song);
+    if (free != null) return free.name;
+    if (audioHandler.isRadioMode) return 'Radio';
+    return 'YouTube Music';
+  }
+
+  IconData _sourceIcon(Song song) {
+    if (DownloadsService().isDownloaded(song.id)) {
+      return Icons.download_done_rounded;
+    }
+    if (song.isFromJiosaavn) return Icons.queue_music_rounded;
+    if (FreeSources.isFreeSong(song)) return Icons.public_rounded;
+    if (audioHandler.isRadioMode) return Icons.radio_rounded;
+    return Icons.play_circle_rounded;
+  }
+
   Widget _topBar(Song song) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
@@ -1172,7 +1196,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Column(
               children: [
                 Text(
-                  _showVideo ? 'PLAYING VIDEO' : 'NOW PLAYING',
+                  _showVideo ? 'PLAYING VIDEO' : 'PLAYING FROM',
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
@@ -1181,15 +1205,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  song.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: SpotifyColors.textPrimary,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_sourceIcon(song),
+                        size: 14, color: SpotifyColors.highlight),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        _sourceName(song),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: SpotifyColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

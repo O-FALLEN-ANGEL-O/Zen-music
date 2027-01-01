@@ -29,6 +29,7 @@ import 'jiosaavn_screen.dart';
 import 'car_mode_screen.dart';
 import '../services/car_mode_service.dart';
 import '../services/lock_screen_service.dart';
+import '../services/jiosaavn_service.dart';
 import '../services/free_sources/free_sources_settings.dart';
 
 /// Addon lossless prefs — SharedPreferences-backed shim until
@@ -1259,6 +1260,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _editSaavnServer() async {
+    final ctrl = TextEditingController(text: JiosaavnService.customServer);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Your JioSaavn server'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'The shared JioSaavn servers are used by everyone and can '
+                'get overloaded, which makes songs skip. Deploy your own free '
+                'copy to Cloudflare in one click, then paste its address '
+                'here. Leave empty to use the shared servers.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              decoration: const InputDecoration(
+                  hintText: 'https://jiosaavn-api.yourname.workers.dev'),
+            ),
+            TextButton.icon(
+              onPressed: () => launchUrl(
+                  Uri.parse(
+                      'https://deploy.workers.cloudflare.com/?url=https://github.com/sumitkolhe/jiosaavn-api'),
+                  mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+              label: const Text('Deploy to Cloudflare (free)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.of(c).pop(ctrl.text),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (saved == null) return;
+    await JiosaavnService.setCustomServer(saved);
+    if (mounted) setState(() {});
+  }
+
   // ── Lock screen ──
 
   Widget _lockScreenCategory() {
@@ -1366,6 +1413,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'Browse by language, artists, 320 kbps',
         () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => const JioSaavnScreen())),
+      ),
+      _prefRow(
+        Icons.dns_rounded,
+        'JioSaavn server',
+        JiosaavnService.customServer.isEmpty
+            ? 'Shared servers (can be busy) · tap to use your own'
+            : JiosaavnService.customServer,
+        _editSaavnServer,
       ),
       _prefRow(
         Icons.library_music_rounded,

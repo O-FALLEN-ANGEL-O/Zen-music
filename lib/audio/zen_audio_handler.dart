@@ -1111,14 +1111,19 @@ class ZenAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
     await _player.setVolume(1.0);
     this.mediaItem.add(_toMediaItem(rawSong));
 
-    final song = await _resolveSongSource(_queue[index], index);
+    var song = await _resolveSongSource(_queue[index], index);
     if (generation != _loadGeneration) return;
-    final mediaItem = _toMediaItem(song);
+    var mediaItem = _toMediaItem(song);
     this.mediaItem.add(mediaItem);
 
     unawaited(_resolveQueueAhead());
 
-    const maxAttempts = 5;
+    // Each failed attempt marks the stream bad, so the next attempt takes
+    // a different route (fresh JioSaavn URL → YouTube Music copy →
+    // another YouTube client → the original video). Only after all of
+    // them fail is the song skipped.
+    const maxAttempts = 6;
+    var switchedToOrigin = false;
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       if (generation != _loadGeneration) return;
       try {
@@ -1156,6 +1161,7 @@ class ZenAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         await play();
         lastFailedSongId = null;
         _staleStreamIds.remove(song.id);
+        YoutubeService.markStreamOk(song.id);
         listeningStatsService.handlePlayerPlaying(true,
             currentSong: songToStatsMap(song));
         await storage.savePlayedSong(song);
@@ -1163,6 +1169,25 @@ class ZenAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
         return;
       } catch (e) {
         if (generation != _loadGeneration) return;
+        YoutubeService.markStreamFailed(song.id);
+        // Halfway through, fall back to the song the user actually picked
+        // (the YouTube original) if the upgraded copy keeps failing.
+        final origin = _originVideoIds[song.id];
+        if (!switchedToOrigin && attempt >= 3 && origin != null) {
+          switchedToOrigin = true;
+          final raw = _queue[index];
+          song = Song(
+            id: origin,
+            title: raw.title,
+            artist: raw.artist,
+            thumbnail: song.thumbnail,
+            duration: raw.duration,
+          );
+          mediaItem = _toMediaItem(song);
+          this.mediaItem.add(mediaItem);
+          print('↩️ Upgraded copy failed — trying the original video');
+          continue;
+        }
         if (_isDefinitiveStreamDeath(e)) {
           _urlCache.remove(song.id);
           _staleStreamIds.add(song.id);
@@ -1174,7 +1199,7 @@ class ZenAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
           // failure while replaying a stored URL means the stored URL is
           // suspect (expired signed url, dead Qobuz token), and the
           // platform-wrapped error text often defeats death detection.
-          if (attempt >= 2) _staleStreamIds.add(song.id);
+          _staleStreamIds.add(song.id);
         }
         if (attempt < maxAttempts) {
           print('🔁 Load attempt $attempt/$maxAttempts failed for '

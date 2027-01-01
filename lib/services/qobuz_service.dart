@@ -40,7 +40,10 @@ class QobuzService {
   /// Kill switch — flip in code if the service misbehaves. A settings
   /// toggle can replace this in a later round if the miss latency
   /// bothers daily use.
-  static bool serviceEnabled = true;
+  // Off: this third-party FLAC lookup ran before YouTube on every song
+  // (up to ~11 s of waiting), and its streams often stalled, which made
+  // songs fail and skip.
+  static bool serviceEnabled = false;
 
   static const _serviceBase = 'https://qobuz-api.antideploy.app';
   static const _requestTimeout = Duration(seconds: 8);

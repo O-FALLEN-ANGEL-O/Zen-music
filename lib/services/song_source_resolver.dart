@@ -213,6 +213,10 @@ class SongSourceResolver {
   }
 
   /// Picks the best candidate above the confidence threshold.
+  /// Best confident match of [original] among [candidates], or null.
+  static Song? pickBest(List<Song> candidates, Song original) =>
+      _pickBest(candidates, original);
+
   static Song? _pickBest(List<Song> candidates, Song original) {
     Song? best;
     var bestScore = 0;
